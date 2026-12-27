@@ -1,3 +1,20 @@
+# Virtual environments
 .venv/
+venv/
+env/
+
+# Python cache & build artifacts
 __pycache__/
-*.pyc
+*.py[cod]
+*.egg-info/
+
+# Secrets & local config
+.env
+.env.*
+!.env.example
+.streamlit/secrets.toml
+
+# Local media / OS junk
+*.mp3
+.DS_Store
+Thumbs.db
