@@ -1,6 +1,10 @@
 import html
+import json
 import streamlit as st
+import streamlit.components.v1 as components
 from translator_service import LANGUAGES, translate_text, text_to_speech_bytes
+
+MAX_CHARS = 5000
 
 st.set_page_config(page_title="LinguaTranslate", page_icon="🌐", layout="wide")
 
@@ -10,6 +14,8 @@ st.session_state.setdefault("last_target_code", "ta")
 st.session_state.setdefault("audio_bytes", None)
 st.session_state.setdefault("recent_translations", [])
 st.session_state.setdefault("status_msg", None)
+st.session_state.setdefault("copy_nonce", 0)
+st.session_state.setdefault("copied_recently", False)
 
 lang_names = list(LANGUAGES.keys())
 target_names = [name for name in lang_names if name != "Auto Detect"]
@@ -17,6 +23,25 @@ default_target_idx = target_names.index("Tamil") if "Tamil" in target_names else
 
 st.session_state.setdefault("source_lang_name", lang_names[0])
 st.session_state.setdefault("target_lang_name", target_names[default_target_idx])
+
+
+def copy_to_clipboard_widget(text: str, nonce: int) -> None:
+    payload = json.dumps(text)
+    components.html(
+        f"""
+        <script>
+        (function() {{
+            const text = {payload};
+            if (navigator.clipboard && navigator.clipboard.writeText) {{
+                navigator.clipboard.writeText(text).catch(() => {{}});
+            }}
+        }})();
+        </script>
+        <div style="display:none;" data-nonce="{nonce}"></div>
+        """,
+        height=0,
+    )
+
 
 st.markdown(
     """
@@ -45,12 +70,10 @@ st.markdown(
             display: flex;
             justify-content: space-between;
             align-items: center;
-            flex-wrap: wrap;
-            gap: 12px;
             background: rgba(18, 26, 46, 0.92);
             border: 1px solid rgba(99, 102, 241, 0.30);
             border-radius: 16px;
-            padding: 15px 22px;
+            padding: 16px 22px;
             margin-bottom: 22px;
             box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
         }
@@ -66,24 +89,6 @@ st.markdown(
             color: #9FB0CC;
             margin: 2px 0 0 0;
         }
-        .status-pill {
-            display: inline-flex;
-            align-items: center;
-            gap: 8px;
-            padding: 6px 14px;
-            border-radius: 999px;
-            background: rgba(16, 185, 129, 0.14);
-            border: 1px solid rgba(52, 211, 153, 0.45);
-            color: #6EE7B7;
-            font-size: 0.82rem;
-            font-weight: 600;
-        }
-        .status-dot {
-            width: 8px;
-            height: 8px;
-            border-radius: 50%;
-            background: #10B981;
-        }
         div[data-testid="stVerticalBlockBorderWrapper"] {
             background: rgba(17, 24, 43, 0.90);
             border: 1px solid rgba(99, 102, 241, 0.30);
@@ -98,7 +103,7 @@ st.markdown(
             border-color: rgba(99, 102, 241, 0.30) !important;
         }
         .stTextArea textarea::placeholder {
-            color: #9FB0CC !important;
+            color: #B6C4DC !important;
             opacity: 1;
         }
         .output-card {
@@ -114,7 +119,7 @@ st.markdown(
             margin-bottom: 12px;
         }
         .output-placeholder {
-            color: #9FB0CC;
+            color: #B6C4DC;
             font-style: italic;
         }
         .mid-spacer {
@@ -122,15 +127,19 @@ st.markdown(
         }
         .char-count {
             font-size: 0.82rem;
-            color: #9FB0CC;
+            color: #B6C4DC;
             padding-top: 10px;
+        }
+        .char-count-over {
+            color: #FCA5A5;
+            font-weight: 600;
         }
         .recent-card {
             background: rgba(17, 24, 43, 0.90);
             border: 1px solid rgba(99, 102, 241, 0.30);
             border-radius: 14px;
             padding: 14px 16px;
-            height: 100%;
+            min-height: 92px;
             box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
         }
         .recent-meta {
@@ -144,7 +153,8 @@ st.markdown(
             color: #E6EDF7;
             word-wrap: break-word;
         }
-        div.stButton > button {
+        div.stButton > button,
+        div[data-testid="stDownloadButton"] > button {
             min-height: 44px;
             border-radius: 12px;
             border: 1px solid #324163;
@@ -153,9 +163,9 @@ st.markdown(
             font-weight: 600;
         }
         div.stButton > button:disabled {
-            background: #12192C !important;
-            color: #64748B !important;
-            border-color: rgba(99, 102, 241, 0.25) !important;
+            background: #162038 !important;
+            color: #CBD5E1 !important;
+            border-color: rgba(148, 163, 184, 0.30) !important;
             opacity: 0.85;
         }
         div.stButton > button[kind="primary"] {
@@ -187,7 +197,6 @@ st.markdown(
             <p class="header-title">🌐 LinguaTranslate</p>
             <p class="header-sub">Fast text translation &amp; speech synthesis</p>
         </div>
-        <div class="status-pill"><span class="status-dot"></span>API Connected</div>
     </div>
     """,
     unsafe_allow_html=True,
@@ -207,13 +216,19 @@ with left_col:
         )
         meta_left, meta_right = st.columns([3, 1.2])
         with meta_left:
-            st.markdown(f'<div class="char-count">{len(source_text)} characters</div>', unsafe_allow_html=True)
+            over_limit = len(source_text) > MAX_CHARS
+            count_cls = "char-count char-count-over" if over_limit else "char-count"
+            st.markdown(
+                f'<div class="{count_cls}">{len(source_text)} / {MAX_CHARS} characters</div>',
+                unsafe_allow_html=True,
+            )
         with meta_right:
             if st.button("Clear", use_container_width=True):
                 st.session_state["source_text"] = ""
                 st.session_state["translated_text"] = ""
                 st.session_state["audio_bytes"] = None
                 st.session_state["status_msg"] = None
+                st.session_state["copied_recently"] = False
                 st.rerun()
 
 with mid_col:
@@ -228,6 +243,7 @@ with mid_col:
             st.session_state["source_text"] = st.session_state["translated_text"]
             st.session_state["translated_text"] = ""
             st.session_state["audio_bytes"] = None
+        st.session_state["copied_recently"] = False
         st.rerun()
 
     st.markdown("<div style='height: 10px;'></div>", unsafe_allow_html=True)
@@ -254,8 +270,18 @@ with right_col:
                 use_container_width=True,
             )
         with act_right:
-            if st.button("Copy", disabled=not bool(translated_output.strip()), use_container_width=True):
-                st.toast("Translated text ready to select/copy from the box above.")
+            copy_label = "Copied!" if st.session_state.get("copied_recently") else "Copy"
+            copy_clicked = st.button(
+                copy_label,
+                disabled=not bool(translated_output.strip()),
+                use_container_width=True,
+            )
+
+        if copy_clicked and translated_output.strip():
+            st.session_state["copy_nonce"] += 1
+            st.session_state["copied_recently"] = True
+            copy_to_clipboard_widget(translated_output, st.session_state["copy_nonce"])
+            st.toast("Copied to clipboard (if blocked by browser, use the box below).")
 
         if speech_clicked and translated_output.strip():
             try:
@@ -275,18 +301,43 @@ with right_col:
 
         if st.session_state.get("audio_bytes"):
             st.audio(st.session_state["audio_bytes"], format="audio/mp3")
+            st.download_button(
+                "Download Audio (MP3)",
+                data=st.session_state["audio_bytes"],
+                file_name=f"translation_{st.session_state.get('last_target_code', 'out')}.mp3",
+                mime="audio/mpeg",
+                use_container_width=True,
+            )
+
+        if translated_output.strip():
+            with st.expander("Selectable text (fallback copy)"):
+                st.code(translated_output, language=None)
 
 if translate_clicked:
-    cleaned_input = st.session_state["source_text"].strip()
+    raw_input = st.session_state["source_text"]
+    cleaned_input = raw_input.strip()
     if not cleaned_input:
         st.session_state["status_msg"] = ("warning", "Please enter some text before translating.")
+    elif len(raw_input) > MAX_CHARS:
+        st.session_state["status_msg"] = (
+            "error",
+            f"Text exceeds the {MAX_CHARS}-character limit ({len(raw_input)}/{MAX_CHARS}).",
+        )
+    elif source_name != "Auto Detect" and source_name == target_name:
+        st.session_state["status_msg"] = (
+            "warning",
+            "Source and target languages are the same. Choose a different target language.",
+        )
     else:
         try:
             with st.spinner("Translating..."):
-                result = translate_text(cleaned_input, LANGUAGES[source_name], LANGUAGES[target_name])
+                result = translate_text(
+                    cleaned_input, LANGUAGES[source_name], LANGUAGES[target_name]
+                )
             st.session_state["translated_text"] = result
             st.session_state["last_target_code"] = LANGUAGES[target_name]
             st.session_state["audio_bytes"] = None
+            st.session_state["copied_recently"] = False
             st.session_state["status_msg"] = None
 
             entry = {
@@ -315,7 +366,15 @@ if status:
     level, message = status
     getattr(st, level if level in {"warning", "error", "info"} else "info")(message)
 
-st.markdown("### Recent Translations")
+hist_head_left, hist_head_right = st.columns([6, 1.2])
+with hist_head_left:
+    st.markdown("### Recent Translations")
+with hist_head_right:
+    if st.session_state.get("recent_translations"):
+        if st.button("Clear History", use_container_width=True):
+            st.session_state["recent_translations"] = []
+            st.rerun()
+
 recent_items = st.session_state.get("recent_translations", [])
 if not recent_items:
     st.caption("No translations yet. Your last 5 translations will show up here.")
